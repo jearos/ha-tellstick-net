@@ -1,4 +1,152 @@
 {
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Välj TellStick Net",
+        "description": "De här TellStick Net-enheterna svarade på det lokala nätverket.",
+        "data": {
+          "host": "Enhet"
+        }
+      },
+      "manual": {
+        "title": "Adress till TellStick Net",
+        "description": "Ingen TellStick Net svarade på sökningen. Ange dess IP-adress.",
+        "data": {
+          "host": "IP-adress"
+        }
+      },
+      "confirm": {
+        "title": "TellStick Net hittad",
+        "description": "Lägga till TellStick Net på {host} (MAC {mac}, firmware {firmware})?"
+      }
+    },
+    "error": {
+      "cannot_connect": "Ingen TellStick Net svarade på den adressen (UDP-port 30303)."
+    },
+    "abort": {
+      "already_configured": "Den här TellStick Net är redan tillagd.",
+      "not_tellstick_net": "Den här Telldus-enheten svarade inte på TellStick Net-sökningen (TellStick Net, Net v2 och ZNet Lite v2 stöds)."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "TellStick Net",
+        "menu_options": {
+          "add_switch": "Lägg till självlärande Nexa-enhet med kod",
+          "learn_switch": "Lägg till enhet genom att trycka på en fjärrkontroll eller utlösa en sensor",
+          "remove_switch": "Ta bort självlärande enheter",
+          "replace_sensor": "Byt sensor (nytt ID efter batteribyte)",
+          "settings": "Inställningar",
+          "firmware": "Uppdatera firmware (TellStick Net)"
+        }
+      },
+      "add_switch": {
+        "title": "Lägg till självlärande Nexa-enhet",
+        "description": "Para ihop en ny mottagare: behåll den slumpade huskoden, spara, sätt mottagaren i inlärningsläge och slå på den nya brytaren eller dimmern. För att styra en mottagare som redan lyssnar på en fjärrkontroll anger du fjärrkontrollens huskod och enhet (tryck på fjärrkontrollen och leta efter en tellstick_local_command-händelse), eller använd \"Lägg till enhet genom att trycka på en fjärrkontroll eller utlösa en sensor\". Dörr-, rörelse- och knapptyperna är sändare: ange koden de skickar, eller använd samma alternativ.",
+        "data": {
+          "name": "Namn",
+          "type": "Typ",
+          "house": "Huskod",
+          "unit": "Enhet (1-16)"
+        },
+        "data_description": {
+          "name": "Lämna tomt för att namnge den efter huskod och enhet.",
+          "type": "Brytare/dimmer: en mottagare som Home Assistant styr (dimrar får ljusstyrka i 16 steg). Dörr-/rörelsesensor: en kontakt eller PIR-sensor som skickar på/av. Knapp: en knapp på fjärrkontroll eller väggbrytare, som händelseentitet för automationer."
+        }
+      },
+      "remove_switch": {
+        "title": "Ta bort självlärande enheter",
+        "data": {
+          "switches": "Enheter att ta bort"
+        }
+      },
+      "settings": {
+        "title": "Inställningar",
+        "data": {
+          "new_sensors_enabled": "Aktivera nyupptäckta sensorer automatiskt"
+        },
+        "data_description": {
+          "new_sensors_enabled": "Grannarnas 433 MHz-sensorer fångas också upp. När detta är av läggs nya sensorer till inaktiverade och du aktiverar de du vill ha."
+        }
+      },
+      "replace_sensor": {
+        "title": "Byt sensor",
+        "description": "Många 433 MHz-sensorer väljer ett nytt slumpat ID efter batteribyte eller återställning och dyker då upp som en ny sensor. Välj den gamla sensorn och den nya: den gamlas entiteter, namn och historik behålls och följer det nya ID:t, och den nya dubbletten tas bort.",
+        "data": {
+          "old_sensor": "Gammal sensor (behåll den här)",
+          "new_sensor": "Ny sensor (dess nya ID)"
+        },
+        "data_description": {
+          "old_sensor": "Sensorer som varit tysta längst visas först.",
+          "new_sensor": "Senast upptäckta sensorer visas först. Jämför värdena för att hitta rätt."
+        }
+      },
+      "learn_timeout": {
+        "title": "Inget hördes",
+        "description": "Ingen självlärande fjärrkontroll, väggbrytare eller sensor (Nexa/Proove/Arctech) hördes. Se till att den är inom räckhåll för TellStick och tryck på en på- eller av-knapp (inte \"alla på/av\"), öppna en dörrkontakt eller gå förbi en rörelsesensor.",
+        "menu_options": {
+          "learn_switch": "Försök igen",
+          "init": "Tillbaka"
+        }
+      },
+      "learn_confirm": {
+        "title": "Kod hittad",
+        "description": "Hörde huskod {house}, enhet {unit}. Som brytare eller dimmer skickar den exakt den här koden, så mottagare som lyder knappen lyder också Home Assistant - ingen ihopparning behövs. Som dörr-/rörelsesensor eller knapp följer den vad sändaren skickar.",
+        "data": {
+          "name": "Namn",
+          "type": "Typ"
+        },
+        "data_description": {
+          "type": "Dimmer om mottagaren som knappen styr är en dimmer; dörr, rörelse eller knapp om koden kom från en sensor eller en fjärrkontroll du bara vill använda i automationer."
+        }
+      },
+      "firmware": {
+        "title": "Uppdatera firmware",
+        "description": "Ladda upp en firmwarefil för TellStick Net (`.hex`), t.ex. `tellstick_net_fw17.hex` från [Telldus firmwaresida]({url}). Filen kontrolleras först; inget skickas förrän du bekräftar. Endast för original-TellStick Net.",
+        "data": {
+          "firmware_file": "Firmwarefil"
+        }
+      },
+      "firmware_confirm": {
+        "title": "Flasha {name}?",
+        "description": "{warning}\n\nFil: **{name}** ({size} byte program, SHA-256 {sha256}…)\nEnhet: {host}, kör nu firmware {current}.\n\nTellStick startar om i sin bootloader och är offline i ungefär en minut. **Bryt inte ström eller nätverk under uppdateringen.** Avbryts den stannar enheten i återställningsläge och kan återställas från en dator."
+      }
+    },
+    "error": {
+      "already_exists": "Det finns redan en enhet med den här huskoden och enheten.",
+      "same_sensor": "Välj två olika sensorer.",
+      "invalid_firmware": "Den här filen kan inte flashas: {detail}",
+      "no_local_interface": "{detail} saknar lokalt gränssnitt: Home Assistant skulle tappa kontakten med enheten. Använd firmware 17."
+    },
+    "progress": {
+      "press_remote": "Tryck några gånger på en på- eller av-knapp på fjärrkontrollen eller väggbrytaren (eller håll in den), öppna och stäng dörrkontakten, eller utlös rörelsesensorn. Lyssnar i {seconds} sekunder...",
+      "flashing": "Laddar upp firmware och väntar på att TellStick startar om. Det tar en minut eller två; bryt inte strömmen."
+    },
+    "abort": {
+      "already_exists": "Det finns redan en enhet med huskod {house}, enhet {unit}.",
+      "firmware_updated": "Klart. TellStick är tillbaka och rapporterar firmware {version}.",
+      "firmware_failed": "Uppdateringen blev inte klar ({error}). Om TellSticks gröna lysdiod blinkar i grupper om sju är den i återställningsläge: se [Om uppdateringen misslyckas]({url})."
+    }
+  },
+  "issues": {
+    "old_firmware": {
+      "title": "{name} behöver firmware {latest}",
+      "description": "{name} rapporterar firmware {firmware}. Det lokala gränssnittet som integrationen använder kom i TellStick Net firmware {latest}; äldre versioner saknar det, så sensorer och brytare fungerar inte förrän enheten uppdaterats.\n\nTelldus firmware installeras över TFTP: ladda ner `tellstick_net_fw{latest}.hex` från Telldus och följ deras guide (Läs mer), eller se \"Updating the firmware\" i integrationens README. Avbryts en uppdatering hamnar enheten i återställningsläge (lysdioden blinkar i grupper om sju) och uppladdningen kan helt enkelt göras om.\n\nMeddelandet försvinner när enheten rapporterar firmware {latest} eller nyare."
+    }
+  },
+  "selector": {
+    "receiver_type": {
+      "options": {
+        "switch": "På/av-brytare",
+        "dimmer": "Dimmer",
+        "door": "Dörr-/fönstersensor",
+        "motion": "Rörelsesensor",
+        "button": "Knapp (fjärrkontroll, väggbrytare)"
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "wind_gust": {
