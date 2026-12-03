@@ -11,6 +11,7 @@ import struct
 import sys
 import types
 import unittest
+import urllib.request
 from pathlib import Path
 
 PKG_DIR = Path(__file__).resolve().parent.parent / "custom_components" / "tellstick_local"
@@ -124,8 +125,20 @@ class CheckImageTests(unittest.TestCase):
 
 
 CALL_CLOUD = bytes([0x19, 0xEC, 0xB6, 0xF0])
-# Telldus' fw17, if fetched locally (never committed)
+# Telldus' fw17: a local copy, else fetched from Telldus at test time.
+# Never committed or stored by the tests.
 FW17 = Path.home() / "repos/tellstick-net/reference/telldus-firmware/tellstick_net_fw17.hex"
+FW17_URL = "http://download.telldus.com/TellStick/Software/firmware/tellstick_net_fw17.hex"
+
+
+def official_fw17() -> bytes | None:
+    if FW17.exists():
+        return FW17.read_bytes()
+    try:
+        with urllib.request.urlopen(FW17_URL, timeout=30) as response:
+            return response.read(fw.MAX_FILE_SIZE + 1)
+    except OSError:
+        return None
 
 
 class DisableCloudTests(unittest.TestCase):
@@ -158,9 +171,12 @@ class DisableCloudTests(unittest.TestCase):
         with self.assertRaises(fw.InvalidImage):
             fw.disable_cloud(checked)
 
-    @unittest.skipUnless(FW17.exists(), "Telldus' fw17 not fetched")
     def test_real_fw17_gives_known_patched_image(self):
-        stock = fw.check_image(FW17.read_bytes())
+        data = official_fw17()
+        if data is None:
+            self.skipTest("Telldus' fw17 not available (offline?)")
+        stock = fw.check_image(data)
+        self.assertEqual(stock.sha256, fw.FW17_SHA256)
         self.assertTrue(fw.can_disable_cloud(stock))
         patched = fw.disable_cloud(stock)
         self.assertEqual(patched.sha256, fw.FW17_NOCLOUD_SHA256)
