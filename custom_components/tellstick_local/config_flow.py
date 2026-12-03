@@ -326,6 +326,7 @@ class TellStickOptionsFlow(OptionsFlow):
             )
         if not self._learn_task.done():
             return self.async_show_progress(
+                step_id="learn_switch",
                 progress_action="press_remote",
                 progress_task=self._learn_task,
                 description_placeholders={"seconds": str(LEARN_TIMEOUT)},

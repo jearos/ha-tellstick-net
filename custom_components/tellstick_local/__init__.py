@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
@@ -53,11 +54,17 @@ PLATFORMS = [
 _LAST_SEEN_SAVE_DELAY = 900
 
 
+def _device_info_keys() -> set[str]:
+    # DeviceInfo became a dataclass in newer HA (its TypedDict key sets are
+    # deprecated there, gone in 2027.12); older HA has a TypedDict.
+    if dataclasses.is_dataclass(dr.DeviceInfo):
+        return {field.name for field in dataclasses.fields(dr.DeviceInfo)}
+    return set(dr.DeviceInfo.__required_keys__ | dr.DeviceInfo.__optional_keys__)
+
+
 # HA 2026.8 replaced DeviceInfo's via_device (identifier tuple) with
 # via_device_id (registry id); the old key stops working in 2027.8.
-_HAS_VIA_DEVICE_ID = "via_device_id" in (
-    dr.DeviceInfo.__required_keys__ | dr.DeviceInfo.__optional_keys__
-)
+_HAS_VIA_DEVICE_ID = "via_device_id" in _device_info_keys()
 
 
 @dataclass
