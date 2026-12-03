@@ -111,7 +111,13 @@
       },
       "firmware_confirm": {
         "title": "Flash {name}?",
-        "description": "{warning}\n\nFile: **{name}** ({size} bytes of program, SHA-256 {sha256}…)\nDevice: {host}, now running firmware {current}.\n\nThe TellStick restarts into its bootloader and is offline for about a minute. **Don't cut its power or network during the update.** If it is interrupted the device stays in recovery mode and can be restored from a computer."
+        "description": "{warning}\n\nFile: **{name}** ({size} bytes of program, SHA-256 {sha256}…)\nDevice: {host}, now running firmware {current}.\n\nThe TellStick restarts into its bootloader and is offline for about a minute. **Don't cut its power or network during the update.** If it is interrupted the device stays in recovery mode and can be restored from a computer.",
+        "data": {
+          "disable_cloud": "Disable the cloud client (stops the reboot loop without Telldus Live)"
+        },
+        "data_description": {
+          "disable_cloud": "Only offered for the official firmware 17. Stock firmware 17 restarts the TellStick every minute or two when it can't reach Telldus Live, losing remote presses and sensor readings meanwhile. This patches the uploaded file before flashing so the cloud client never runs; local control, discovery and radio are unaffected, but Telldus Live and its app stop working with this device. Flash the unmodified file again to undo."
+        }
       }
     },
     "error": {

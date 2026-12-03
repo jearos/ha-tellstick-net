@@ -123,6 +123,50 @@ class CheckImageTests(unittest.TestCase):
         self.assertEqual(len(names), 5)  # fw 2, 3, 4, beta 12, beta 16
 
 
+CALL_CLOUD = bytes([0x19, 0xEC, 0xB6, 0xF0])
+# Telldus' fw17, if fetched locally (never committed)
+FW17 = Path.home() / "repos/tellstick-net/reference/telldus-firmware/tellstick_net_fw17.hex"
+
+
+class DisableCloudTests(unittest.TestCase):
+    def test_patch_rewrites_one_record(self):
+        data = image((0x0, b"\xef\x14"), (0x3C80, bytes(6) + CALL_CLOUD + bytes(6)))
+        patched = fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        changed = [
+            (a, b) for a, b in zip(data.splitlines(), patched.splitlines()) if a != b
+        ]
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(fw.check_image(patched).size, fw.check_image(data).size)
+        self.assertNotIn(CALL_CLOUD.hex().upper().encode(), patched)
+
+    def test_patch_across_records(self):
+        data = image((0x0, b"\xef\x14"), (0x3C78, bytes(14) + CALL_CLOUD + bytes(14)))
+        patched = fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        fw.check_image(patched)  # checksums still right
+        self.assertEqual(sum(a != b for a, b in zip(data.splitlines(), patched.splitlines())), 2)
+
+    def test_patch_refuses_unexpected_bytes(self):
+        data = image((0x0, b"\xef\x14"), (0x3C80, bytes(16)))
+        with self.assertRaisesRegex(fw.InvalidImage, "0x03C86"):
+            fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        with self.assertRaisesRegex(fw.InvalidImage, "not in the file"):
+            fw.patch_image(GOOD, 0x3C86, CALL_CLOUD, bytes(4))
+
+    def test_only_official_fw17(self):
+        checked = fw.check_image(GOOD)
+        self.assertFalse(fw.can_disable_cloud(checked))
+        with self.assertRaises(fw.InvalidImage):
+            fw.disable_cloud(checked)
+
+    @unittest.skipUnless(FW17.exists(), "Telldus' fw17 not fetched")
+    def test_real_fw17_gives_known_patched_image(self):
+        stock = fw.check_image(FW17.read_bytes())
+        self.assertTrue(fw.can_disable_cloud(stock))
+        patched = fw.disable_cloud(stock)
+        self.assertEqual(patched.sha256, fw.FW17_NOCLOUD_SHA256)
+        self.assertTrue(patched.known.has_local_interface)
+
+
 class FakeBootloader:
     """A TFTP server on 127.0.0.1 that, like the TellStick, ignores the first
     write requests (the running firmware restarting into its bootloader)

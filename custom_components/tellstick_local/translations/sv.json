@@ -111,7 +111,13 @@
       },
       "firmware_confirm": {
         "title": "Flasha {name}?",
-        "description": "{warning}\n\nFil: **{name}** ({size} byte program, SHA-256 {sha256}…)\nEnhet: {host}, kör nu firmware {current}.\n\nTellStick startar om i sin bootloader och är offline i ungefär en minut. **Bryt inte ström eller nätverk under uppdateringen.** Avbryts den stannar enheten i återställningsläge och kan återställas från en dator."
+        "description": "{warning}\n\nFil: **{name}** ({size} byte program, SHA-256 {sha256}…)\nEnhet: {host}, kör nu firmware {current}.\n\nTellStick startar om i sin bootloader och är offline i ungefär en minut. **Bryt inte ström eller nätverk under uppdateringen.** Avbryts den stannar enheten i återställningsläge och kan återställas från en dator.",
+        "data": {
+          "disable_cloud": "Stäng av molnklienten (stoppar omstartsloopen utan Telldus Live)"
+        },
+        "data_description": {
+          "disable_cloud": "Visas bara för officiell firmware 17. Original-firmware 17 startar om TellStick varannan minut när den inte når Telldus Live och missar fjärrkontrolltryck och sensorvärden under tiden. Det här patchar den uppladdade filen före flashningen så att molnklienten aldrig körs; lokal styrning, upptäckt och radio påverkas inte, men Telldus Live och dess app slutar fungera med enheten. Flasha den omodifierade filen igen för att ångra."
+        }
       }
     },
     "error": {
