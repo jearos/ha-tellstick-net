@@ -344,16 +344,23 @@ class TellstickServerTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.packets)
         self.assertEqual(self.packets[0]["house"], 53103098)
 
-    async def test_dim_falls_back_to_native_on_off(self):
+    async def test_dim_falls_back_to_native_commands(self):
         # No raw "S" strings: tellstick-server's send handler can't take them
         await wait_for(lambda: self.device.listener is not None)
+        self.hub.dim(53103098, 2, 255)
         self.hub.dim(53103098, 2, 128)
         self.hub.dim(53103098, 2, 0)
-        await wait_for(lambda: sum(c.startswith(b"4:send") for c, _ in self.device.commands) == 2)
-        on, off = [c for c, _ in self.device.commands if c.startswith(b"4:send")]
-        for frame in (on, off):
-            self.assertTrue(frame.startswith(b"4:sendh8:protocol7:arctech5:modelC:selflearning"), frame)
+        await wait_for(lambda: sum(c.startswith(b"4:send") for c, _ in self.device.commands) == 3)
+        full, on, off = [c for c, _ in self.device.commands if c.startswith(b"4:send")]
+        selflearning = b"4:sendh8:protocol7:arctech5:modelC:selflearning5:house"
+        # "on" to a selflearning-dimmer: tellstick-server sends it as dim 255
+        self.assertTrue(
+            full.startswith(b"4:sendh8:protocol7:arctech5:model13:selflearning-dimmer"), full
+        )
+        self.assertIn(b"6:methodi1s", full)
+        self.assertTrue(on.startswith(selflearning), on)
         self.assertIn(b"6:methodi1s", on)
+        self.assertTrue(off.startswith(selflearning), off)
         self.assertIn(b"6:methodi2s", off)
 
 

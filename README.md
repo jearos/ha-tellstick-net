@@ -96,8 +96,11 @@ UDP ports. They should work for **433 MHz only**, with these differences:
 - **No Z-Wave**: the ZNet's Z-Wave devices aren't reachable this way. For
   those, use Home Assistant's built-in *Telldus Live* integration with the
   ZNet's local API.
-- **Dimmers only turn on and off**: these devices can't send the absolute
-  dim frame. "On" returns the dimmer to its own last level.
+- **Dimmers: off, full or their own last level**: these devices drop the
+  dim level, so absolute brightness only works with a TellStick Net.
+  Brightness 100 % goes out as a dim to full (which dimmers paired from a
+  TellStick Duo need); any other brightness, or a plain "on", returns the
+  dimmer to its own last level, whatever Home Assistant shows.
 - No firmware update is needed; every release has the local interface.
 
 ## Installation
@@ -260,7 +263,7 @@ missed command would be dangerous.
 
 ## Limitations
 
-- ZNet Lite v2 / Net v2: 433 MHz only, dimmers on/off only, untested
+- ZNet Lite v2 / Net v2: 433 MHz only, no dim levels, untested
   (see [above](#tellstick-znet-lite-v2-and-tellstick-net-v2-experimental)).
 - Switches and dimmers: only Arctech self-learning for now (no
   code-wheel/old Nexa, no other protocols). Dimmers are untested.

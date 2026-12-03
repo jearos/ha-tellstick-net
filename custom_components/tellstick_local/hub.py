@@ -16,7 +16,8 @@ ports (github.com/telldus/tellstick-server, productiontest/Server.py):
 - The discovery reply has a fifth field, "<product>:<MAC>:<code>:<firmware>:
   <uuid>", and the product is spelled "TellstickZnetLiteV2"/"TellstickNetV2".
 - "send" only takes the native protocol/model/house/unit/method keys, no raw
-  pulse string ("S"), so absolute dim levels can't be sent.
+  pulse string ("S"), and drops any dim level: dimmers get off, full (an
+  "on" with model "selflearning-dimmer") or their own last level.
 - After "reglistener" it also sends a "zwaveinfo" message.
 Untested on real hardware.
 """
@@ -270,11 +271,19 @@ class TellStickHub:
         firmware has no native dim command, so this goes out as a raw pulse
         string (the "S" key of "send").
 
-        tellstick-server devices can't send a raw string, so they get a
-        plain on (the dimmer's own last level) or off instead.
+        tellstick-server devices can't send a raw string, and their "send"
+        drops the level. They get off for 0; full brightness for 255, via
+        tellstick-server's own rule that "on" to a selflearning-dimmer goes
+        out as a dim to 255; and a plain on (the dimmer's own last level)
+        for anything in between.
         """
         if runs_tellstick_server(self.product):
-            self._send_arctech(house, unit, tn_const.TURNON if level > 0 else tn_const.TURNOFF)
+            if level <= 0:
+                self._send_arctech(house, unit, tn_const.TURNOFF)
+            elif level >= 255:
+                self._send_arctech(house, unit, tn_const.TURNON, model="selflearning-dimmer")
+            else:
+                self._send_arctech(house, unit, tn_const.TURNON)
             return
         args = encode(
             protocol="arctech",
@@ -289,7 +298,9 @@ class TellStickHub:
         else:  # level 0 is encoded as a native off command
             self._send_command("send", **args)
 
-    def _send_arctech(self, house: int, unit: int, method: int) -> None:
+    def _send_arctech(
+        self, house: int, unit: int, method: int, model: str = "selflearning"
+    ) -> None:
         # encode() takes a 1-based unit and returns the arguments for the
         # firmware's native arctech/selflearning on/off command.
         args = encode(
@@ -300,7 +311,8 @@ class TellStickHub:
             method=method,
             param=None,
         )
-        self._send_command("send", **args)
+        # Only tellstick-server reads a different model here (see dim())
+        self._send_command("send", **{**args, "model": model})
 
     def _register(self) -> None:
         self._send_command("reglistener")
