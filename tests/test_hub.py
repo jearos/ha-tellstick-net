@@ -110,6 +110,20 @@ X10 = b"7:RawDatah8:protocol3:x104:datai1234ss"
 # the Z-Wave version notice it sends after every reglistener
 ZNET_REPLY = f"TellstickZnetLiteV2:{MAC.upper()}:SECRETCODE:1.3.2:0123-uuid".encode()
 ZWAVEINFO = b"9:zwaveinfoh7:version4:4.05s"
+# Captured from a ZNet Lite v2 (firmware 1.3.2) on 2026-12-03: Oregon 0x1A2D
+# sensors 131 and 82 (the ZNet's own decoding: 20.1 C / 43 %, 19.0 C / 44 %)
+# and a Nexa remote, house 22639810 unit 1, on.
+ZNET_OREGON_131 = (
+    b"7:RawDatah8:protocol6:oregon7:batteryiFDs5:class6:sensor6:valueslh5:scalei0s"
+    b"4:typei1s5:value4:20.1sh5:scalei0s4:typei2s5:valuei2Bsss5:model4:1A2D"
+    b"4:datai2083102030442B84s2:idi83ss"
+)
+ZNET_OREGON_82 = (
+    b"7:RawDatah8:protocol6:oregon7:batteryiFDs5:class6:sensor6:valueslh5:scalei0s"
+    b"4:typei1s5:value4:19.0sh5:scalei0s4:typei2s5:valuei2Csss5:model4:1A2D"
+    b"4:datai1052001940042A57s2:idi52ss"
+)
+ZNET_NEXA_ON = b"7:RawDatah8:protocol7:arctech5:modelC:selflearning4:datai565D3090ss"
 # The firmware's Everflourish decoder firing on a Nexa signal (phantom)
 EVERFLOURISH = b"7:RawDatah8:protocolC:everflourish4:datai5D2C00ss"
 
@@ -343,6 +357,29 @@ class TellstickServerTests(unittest.IsolatedAsyncioTestCase):
         self.device.emit(NEXA_ON)
         await wait_for(lambda: self.packets)
         self.assertEqual(self.packets[0]["house"], 53103098)
+
+    async def test_captured_oregon_sensors_decoded(self):
+        await wait_for(lambda: self.device.listener is not None)
+        self.device.emit(ZNET_OREGON_131)
+        self.device.emit(ZNET_OREGON_82)
+        await wait_for(lambda: len(self.packets) == 2)
+        got = {
+            p["sensorId"]: {d["name"]: d["value"] for d in p["data"]} for p in self.packets
+        }
+        # Same as the ZNet's own decoding, and the same key as from a Net
+        self.assertEqual(got[131], {"temp": 20.1, "humidity": 43.0, "battery_low": False})
+        self.assertEqual(got[82], {"temp": 19.0, "humidity": 44.0, "battery_low": False})
+        self.assertEqual(self.packets[0]["model"], 0x1A2D)
+        self.assertNotIn("values", self.packets[0])
+
+    async def test_captured_nexa_press(self):
+        await wait_for(lambda: self.device.listener is not None)
+        self.device.emit(ZNET_NEXA_ON)
+        self.device.emit(ZNET_NEXA_ON)  # the ZNet sends every frame twice
+        await wait_for(lambda: len(self.packets) == 2)
+        first, second = self.packets
+        self.assertEqual((first["house"], first["unit"], first["method"]), (22639810, 1, "turnon"))
+        self.assertEqual((first["repeat"], second["repeat"]), (False, True))
 
     async def test_dim_falls_back_to_native_commands(self):
         # No raw "S" strings: tellstick-server's send handler can't take them

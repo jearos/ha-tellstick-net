@@ -90,9 +90,10 @@ Oregon Scientific models decoded (only 0x1A2D tested on hardware):
 These newer devices run Telldus' own software, which answers the same two
 UDP ports. They should work for **433 MHz only**, with these differences:
 
-- **Untested on real hardware**: it is built from Telldus' published
-  [tellstick-server](https://github.com/telldus/tellstick-server) code.
-  Reports (working or not) are very welcome as issues.
+- **Partly tested**: on a ZNet Lite v2 with firmware 1.3.2, discovery,
+  Nexa remote presses and Oregon sensors arrive (2026-12-03); sending and
+  the Net v2 are untested. Reports (working or not) are very welcome as
+  issues.
 - **No Z-Wave**: the ZNet's Z-Wave devices aren't reachable this way. For
   those, use Home Assistant's built-in *Telldus Live* integration with the
   ZNet's local API.

@@ -35,6 +35,7 @@ from typing import Any
 from .rf_filter import DROP, REPEAT, CommandFilter
 from .tellsticknet import const as tn_const
 from .tellsticknet.protocol import (
+    _decode as _decode_args,
     _decode_command,
     decode_packet,
     encode,
@@ -66,6 +67,24 @@ class DiscoveredDevice:
     product: str
     mac: str
     firmware: str
+
+
+def _firmware_neutral(args: dict[str, Any]) -> dict[str, Any]:
+    """A RawData packet as the TellStick Net firmware sends it.
+
+    tellstick-server (ZNet Lite v2, Net v2) sends Oregon's model as hex
+    text ("1A2D") where the firmware sends a number (0x1A2D), and adds its
+    own decoding ("values", "battery", "id"), which we don't use.
+    """
+    if args.get("protocol") == "oregon" and isinstance(args.get("model"), str):
+        try:
+            model = int(args["model"], 16)
+        except ValueError:
+            return args
+        return {
+            k: v for k, v in args.items() if k not in ("values", "battery", "id")
+        } | {"model": model}
+    return args
 
 
 def unsupported_kind(data: bytes) -> str | None:
@@ -418,15 +437,17 @@ class TellStickHub:
         try:
             command, args = _decode_command(data)
         except Exception:  # noqa: BLE001 - garbage; decode_packet logs it
-            pass
-        else:
-            if command == "zwaveinfo":
-                # tellstick-server answers every reglistener with this; the
-                # vendored decoder would log it at info each time
-                return
-            self._filter.saw_frame(args.get("protocol"))
+            command, args = None, {}
+        if command == "zwaveinfo":
+            # tellstick-server answers every reglistener with this; the
+            # vendored decoder would log it at info each time
+            return
+        self._filter.saw_frame(args.get("protocol"))
         try:
-            packet = decode_packet(data)
+            if command == "RawData":
+                packet = _decode_args(**_firmware_neutral(args))
+            else:
+                packet = decode_packet(data)
         except NotImplementedError:
             self._log_unsupported(data)
             return
