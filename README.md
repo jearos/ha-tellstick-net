@@ -23,6 +23,9 @@ goes through Telldus Live.
   automatically via DHCP.
 - **Sensors**: 433 MHz temperature/humidity, wind and rain sensors are
   created automatically the first time they're heard. Push-based, no polling.
+- **Connection status**: each TellStick gets a *Connectivity* diagnostic
+  entity that turns off when it stops answering (its other entities go
+  unavailable), e.g. to notify you when it has been offline for a while.
 - **Battery low**: Oregon sensors get a *Battery* diagnostic entity from the
   battery flag in their readings (bit position as rtl_433 reads it; not yet
   seen "low" on real hardware). The first low report is also logged.

@@ -1,5 +1,6 @@
 """Binary sensors: self-learning door/window and motion sensors (configured
-in the options flow), and the battery-low flag of RF sensors (Oregon).
+in the options flow), the battery-low flag of RF sensors (Oregon), and the
+TellStick's own connection status.
 
 Door and motion sensors send the same Arctech frames as a remote: "on" when
 a door opens or motion is seen, "off" when it closes. Motion sensors that
@@ -21,6 +22,7 @@ import logging
 
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -28,10 +30,12 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import TellStickConfigEntry, sensor_unique_id
 from .const import (
+    CONF_MAC,
     CONF_NEW_SENSORS_ENABLED,
     CONF_SWITCHES,
     CONF_TYPE,
     DEFAULT_NEW_SENSORS_ENABLED,
+    DOMAIN,
     MOTION_OFF_AFTER,
     QUANTITY_BATTERY_LOW,
     SIGNAL_SENSOR_HEARD,
@@ -55,9 +59,14 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     async_add_entities(
-        TellStickBinarySensor(entry, cfg)
-        for cfg in entry.options.get(CONF_SWITCHES, [])
-        if cfg.get(CONF_TYPE) in DEVICE_CLASS
+        [
+            TellStickConnectivity(entry),
+            *(
+                TellStickBinarySensor(entry, cfg)
+                for cfg in entry.options.get(CONF_SWITCHES, [])
+                if cfg.get(CONF_TYPE) in DEVICE_CLASS
+            ),
+        ]
     )
 
     known = entry.runtime_data.sensors
@@ -98,6 +107,32 @@ async def async_setup_entry(
             hass, SIGNAL_SENSOR_HEARD.format(entry_id=entry.entry_id), handle_reading
         )
     )
+
+
+class TellStickConnectivity(TellStickEntity, BinarySensorEntity):
+    """Whether the TellStick answers, on the TellStick's own device.
+
+    Everything else goes unavailable when the TellStick stops answering;
+    this one stays available and turns off, so the device page shows it
+    and automations can act on it.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: TellStickConfigEntry) -> None:
+        super().__init__(entry)
+        mac = entry.data[CONF_MAC]
+        self._attr_unique_id = f"{mac}-connectivity"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, mac)})
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self._hub.available
 
 
 class TellStickBinarySensor(SelflearningEntity, BinarySensorEntity):
