@@ -192,8 +192,25 @@ The version a device runs is shown on its device page in Home Assistant.
 ### Updating the firmware
 
 Only needed if your device runs firmware older than 17. The integration
-doesn't update firmware itself (yet) and doesn't ship Telldus' firmware.
-Updating is done from a computer over **TFTP**, following
+doesn't ship Telldus' firmware: download `tellstick_net_fw17.hex` from
+Telldus (step 2 below) first.
+
+#### From Home Assistant (experimental)
+
+If the device already runs firmware 17 (e.g. to reflash it, or to install a
+patched build): *Configure → Update firmware*, upload the `.hex` file and
+confirm. Before anything is sent the file is checked: every record's
+checksum, and that it never writes the bootloader area (which is what keeps
+a failed update recoverable). Known Telldus images are named; firmware
+without the local interface (2-4, betas 12/16) is refused, since Home
+Assistant would lose the device; any other file gets a warning. Home
+Assistant then uploads it over TFTP and waits for the device to come back.
+A device on firmware older than 17 isn't set up in Home Assistant yet, so
+update that one from a computer.
+
+#### From a computer
+
+Updating is done over **TFTP**, following
 [Telldus' own guide](https://developer.telldus.com/wiki/Firmware_linux). The
 TellStick Net has a TFTP bootloader: the running firmware restarts into it
 when a TFTP upload arrives, so you don't need to unplug anything.

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import time
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
@@ -38,6 +40,7 @@ from .const import (
     CONF_UNIT,
     DEFAULT_NEW_SENSORS_ENABLED,
     DOMAIN,
+    FIRMWARE_UPDATE_URL,
     HOUSE_MAX,
     HOUSE_MIN,
     SIGNAL_PACKET,
@@ -50,13 +53,29 @@ from .const import (
     UNIT_MIN,
     quantity_domain,
 )
-from .hub import DiscoveredDevice, async_discover, product_name
+from .firmware import (
+    MAX_FILE_SIZE,
+    CheckedImage,
+    InvalidImage,
+    TftpError,
+    check_image,
+    tftp_put,
+)
+from .hub import DiscoveredDevice, async_discover, product_name, runs_tellstick_server
 from .rf_filter import LEARN_FRAMES, LEARN_WINDOW, NEW, CommandFilter
 from .known_sensors import KnownSensor
 
 MANUAL = "manual"
 # How long "Add switch by pressing a remote" listens for a button press
 LEARN_TIMEOUT = 60
+CONF_FIRMWARE_FILE = "firmware_file"
+# After the upload: the device programs its flash and restarts
+FLASH_RESTART_TIMEOUT = 180
+FIRMWARE_RECOVERY_URL = (
+    "https://github.com/jearos/ha-tellstick-net#if-the-update-fails-recovery-mode"
+)
+
+_LOGGER = logging.getLogger(__name__)
 OLD_SENSOR = "old_sensor"
 NEW_SENSOR = "new_sensor"
 
@@ -218,6 +237,9 @@ class TellStickOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         self._learn_task: asyncio.Task[dict[str, Any]] | None = None
         self._learned: dict[str, Any] | None = None
+        self._firmware: CheckedImage | None = None
+        self._flash_task: asyncio.Task[str] | None = None
+        self._flash_result: str | None = None
 
     def _options(self) -> dict[str, Any]:
         return dict(self.config_entry.options)
@@ -264,6 +286,13 @@ class TellStickOptionsFlow(OptionsFlow):
         if len(self._known_sensors()) >= 2:
             menu.append("replace_sensor")
         menu.append("settings")
+        if (
+            self.config_entry.state is ConfigEntryState.LOADED
+            # TFTP update is the original Net's; the newer devices update
+            # through Telldus' own system
+            and not runs_tellstick_server(self.config_entry.runtime_data.hub.product)
+        ):
+            menu.append("firmware")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
     async def async_step_add_switch(
@@ -520,3 +549,142 @@ class TellStickOptionsFlow(OptionsFlow):
                 {vol.Required(CONF_NEW_SENSORS_ENABLED, default=current): bool}
             ),
         )
+
+    # Firmware update (TellStick Net v1, over TFTP; see firmware.py)
+
+    async def async_step_firmware(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a firmware file. It is checked before anything is sent."""
+        errors: dict[str, str] = {}
+        placeholders = {"url": FIRMWARE_UPDATE_URL, "detail": ""}
+        if user_input is not None:
+            data = await self.hass.async_add_executor_job(
+                _read_upload, self.hass, user_input[CONF_FIRMWARE_FILE]
+            )
+            try:
+                image = check_image(data)
+            except InvalidImage as err:
+                errors["base"] = "invalid_firmware"
+                placeholders["detail"] = str(err)
+            else:
+                if image.known is not None and not image.known.has_local_interface:
+                    errors["base"] = "no_local_interface"
+                    placeholders["detail"] = image.known.name
+                else:
+                    self._firmware = image
+                    return await self.async_step_firmware_confirm()
+
+        return self.async_show_form(
+            step_id="firmware",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_FIRMWARE_FILE): selector.FileSelector(
+                        selector.FileSelectorConfig(accept=".hex")
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_firmware_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        image = self._firmware
+        assert image is not None
+        if user_input is not None:
+            return await self.async_step_firmware_flash()
+        hub = self.config_entry.runtime_data.hub
+        return self.async_show_form(
+            step_id="firmware_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "name": image.known.name if image.known else "Unknown file",
+                "warning": "" if image.known else (
+                    "**Not a firmware this integration recognises** (it passed "
+                    "the file checks, but may be a different version or "
+                    "modified). Only flash it if you know where it comes from."
+                ),
+                "sha256": image.sha256[:16],
+                "size": f"{image.size:,}",
+                "host": hub.host,
+                "current": hub.firmware or "unknown",
+            },
+        )
+
+    async def async_step_firmware_flash(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if self._flash_task is None:
+            self._flash_task = self.hass.async_create_task(
+                self._async_flash(), eager_start=False
+            )
+        if not self._flash_task.done():
+            return self.async_show_progress(
+                step_id="firmware_flash",
+                progress_action="flashing",
+                progress_task=self._flash_task,
+            )
+        task, self._flash_task = self._flash_task, None
+        try:
+            self._flash_result = task.result()
+        except (TftpError, OSError, TimeoutError) as err:
+            self._flash_result = f"failed: {err}"
+            return self.async_show_progress_done(next_step_id="firmware_failed")
+        return self.async_show_progress_done(next_step_id="firmware_done")
+
+    async def _async_flash(self) -> str:
+        """Upload, then wait for the device to answer discovery again;
+        returns the firmware version it reports."""
+        assert self._firmware is not None
+        hub = self.config_entry.runtime_data.hub
+        mac = self.config_entry.data[CONF_MAC]
+        host = hub.host
+        _LOGGER.warning(
+            "Updating TellStick Net %s at %s to %s",
+            mac, host, self._firmware.known.name if self._firmware.known else "an unknown image",
+        )
+        await tftp_put(host, self._firmware.data, "firmware.hex")
+        _LOGGER.info("Firmware uploaded to %s, waiting for the device to restart", host)
+        async with asyncio.timeout(FLASH_RESTART_TIMEOUT):
+            while True:
+                for target in (host, "255.255.255.255"):  # it may get a new address
+                    try:
+                        found = await async_discover(timeout=2.0, target=target)
+                    except OSError:
+                        found = []
+                    for device in found:
+                        if device.mac == mac:
+                            _LOGGER.warning(
+                                "TellStick Net %s is back with firmware %s", mac, device.firmware
+                            )
+                            return device.firmware
+                await asyncio.sleep(2)
+
+    async def async_step_firmware_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_abort(
+            reason="firmware_updated",
+            description_placeholders={"version": self._flash_result or "?"},
+        )
+
+    async def async_step_firmware_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_abort(
+            reason="firmware_failed",
+            description_placeholders={
+                "error": self._flash_result or "?",
+                "url": FIRMWARE_RECOVERY_URL,
+            },
+        )
+
+
+def _read_upload(hass: Any, file_id: str) -> bytes:
+    """Read an uploaded file (blocking; run in the executor)."""
+    with process_uploaded_file(hass, file_id) as path:
+        if path.stat().st_size > MAX_FILE_SIZE:
+            return b"\0" * (MAX_FILE_SIZE + 1)  # check_image reports the size
+        return path.read_bytes()

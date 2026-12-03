@@ -10,6 +10,9 @@
     "@jearos"
   ],
   "config_flow": true,
+  "dependencies": [
+    "file_upload"
+  ],
   "dhcp": [
     {
       "macaddress": "ACCA54*"
