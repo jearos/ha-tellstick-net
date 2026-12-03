@@ -38,7 +38,7 @@ from .const import (
     selflearning_prefix,
     selflearning_unique_id,
 )
-from .hub import TellStickHub
+from .hub import TellStickHub, product_name, runs_tellstick_server
 from .known_sensors import KnownSensors
 
 PLATFORMS = [
@@ -131,9 +131,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: TellStickConfigEntry) ->
     def on_firmware(firmware: str) -> None:
         device_registry = dr.async_get(hass)
         device = device_registry.async_get(hub_device.id)
-        if device is not None and device.sw_version != firmware:
-            device_registry.async_update_device(device.id, sw_version=firmware)
-        async_check_firmware(hass, entry, firmware)
+        model = product_name(hub.product)
+        if device is not None and (device.sw_version, device.model) != (firmware, model):
+            device_registry.async_update_device(
+                device.id, sw_version=firmware, model=model
+            )
+        if runs_tellstick_server(hub.product):
+            # Versioned differently, and has local access in every release
+            ir.async_delete_issue(
+                hass, DOMAIN, ISSUE_OLD_FIRMWARE.format(entry_id=entry.entry_id)
+            )
+        else:
+            async_check_firmware(hass, entry, firmware)
 
     store: Store[dict[str, Any]] = Store(
         hass, STORAGE_VERSION, STORAGE_KEY.format(entry_id=entry.entry_id)

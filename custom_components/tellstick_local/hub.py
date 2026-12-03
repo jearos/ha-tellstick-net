@@ -9,6 +9,16 @@ Protocol summary (see firmware/ in this repository):
 - Commands: LiveMessage-encoded packets to UDP 42314, e.g. "reglistener",
   "send". The firmware keeps exactly one listener (the last sender of
   "reglistener") and forwards every received RF packet to it as "RawData".
+
+The TellStick ZNet Lite v2 and TellStick Net v2 run Telldus' Python
+tellstick-server instead, whose productiontest plugin serves the same two
+ports (github.com/telldus/tellstick-server, productiontest/Server.py):
+- The discovery reply has a fifth field, "<product>:<MAC>:<code>:<firmware>:
+  <uuid>", and the product is spelled "TellstickZnetLiteV2"/"TellstickNetV2".
+- "send" only takes the native protocol/model/house/unit/method keys, no raw
+  pulse string ("S"), so absolute dim levels can't be sent.
+- After "reglistener" it also sends a "zwaveinfo" message.
+Untested on real hardware.
 """
 
 from __future__ import annotations
@@ -76,20 +86,44 @@ def unsupported_kind(data: bytes) -> str | None:
     return f"{args['protocol']} {model}" if model else args["protocol"]
 
 
+# Discovery product names (case-insensitive prefixes) that speak this protocol
+_PRODUCT_PREFIXES = ("tellsticknet", "tellstickznet")
+# Original TellStick Net: its own C firmware, with numbered releases
+NET_V1 = "TellStickNet"
+_PRODUCT_NAMES = {
+    NET_V1.lower(): "TellStick Net",
+    "tellsticknetv2": "TellStick Net v2",
+    "tellstickznetlitev2": "TellStick ZNet Lite v2",
+}
+
+
+def product_name(product: str | None) -> str:
+    """Human name of a discovery product string."""
+    if not product:
+        return _PRODUCT_NAMES[NET_V1.lower()]
+    return _PRODUCT_NAMES.get(product.lower(), product)
+
+
+def runs_tellstick_server(product: str | None) -> bool:
+    """True for the newer devices running Telldus' tellstick-server."""
+    return bool(product) and product != NET_V1
+
+
 def parse_discovery_reply(data: bytes, host: str) -> DiscoveredDevice | None:
-    """Parse a discovery reply. The middle field (activation code/secret) is
+    """Parse a discovery reply. The third field (activation code/secret) is
     deliberately dropped so it never ends up in logs or config entries."""
     try:
         text = data.decode("ascii").strip()
     except UnicodeDecodeError:
         return None
     parts = text.split(":")
-    if len(parts) < 4 or not parts[0].startswith("TellStickNet"):
+    if len(parts) < 4 or not parts[0].lower().startswith(_PRODUCT_PREFIXES):
         return None
     mac = parts[1].lower()
     if len(mac) != 12 or any(c not in "0123456789abcdef" for c in mac):
         return None
-    return DiscoveredDevice(host=host, product=parts[0], mac=mac, firmware=parts[-1])
+    # tellstick-server appends a uuid after the firmware
+    return DiscoveredDevice(host=host, product=parts[0], mac=mac, firmware=parts[3])
 
 
 class _DiscoveryProtocol(asyncio.DatagramProtocol):
@@ -170,6 +204,8 @@ class TellStickHub:
         self._rediscover_target = rediscover_target
         self._on_firmware = on_firmware
         self.firmware: str | None = None
+        # Discovery product string, from the first ping reply
+        self.product: str | None = None
         self._on_packet = on_packet
         self._on_availability = on_availability
         self._register_interval = register_interval
@@ -233,7 +269,13 @@ class TellStickHub:
         The radio format has 16 steps (level // 16); 0 turns it off. The
         firmware has no native dim command, so this goes out as a raw pulse
         string (the "S" key of "send").
+
+        tellstick-server devices can't send a raw string, so they get a
+        plain on (the dimmer's own last level) or off instead.
         """
+        if runs_tellstick_server(self.product):
+            self._send_arctech(house, unit, tn_const.TURNON if level > 0 else tn_const.TURNOFF)
+            return
         args = encode(
             protocol="arctech",
             model="selflearning-dimmer",
@@ -351,6 +393,7 @@ class TellStickHub:
         if addr[1] == DISCOVERY_PORT:
             device = parse_discovery_reply(data, addr[0])
             if device is not None:
+                self.product = device.product
                 if device.firmware != self.firmware:
                     self.firmware = device.firmware
                     if self._on_firmware is not None:
@@ -361,10 +404,15 @@ class TellStickHub:
         self._seen()
         _LOGGER.debug("<- %s %s", self.host, data)
         try:
-            _, args = _decode_command(data)
-            self._filter.saw_frame(args.get("protocol"))
+            command, args = _decode_command(data)
         except Exception:  # noqa: BLE001 - garbage; decode_packet logs it
             pass
+        else:
+            if command == "zwaveinfo":
+                # tellstick-server answers every reglistener with this; the
+                # vendored decoder would log it at info each time
+                return
+            self._filter.saw_frame(args.get("protocol"))
         try:
             packet = decode_packet(data)
         except NotImplementedError:

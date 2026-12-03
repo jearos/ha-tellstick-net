@@ -26,7 +26,7 @@
     },
     "abort": {
       "already_configured": "This TellStick Net is already set up.",
-      "not_tellstick_net": "This Telldus device isn't a TellStick Net (it didn't answer TellStick Net discovery)."
+      "not_tellstick_net": "This Telldus device didn't answer TellStick Net discovery (TellStick Net, Net v2 and ZNet Lite v2 are supported)."
     }
   },
   "options": {

@@ -50,7 +50,7 @@ from .const import (
     UNIT_MIN,
     quantity_domain,
 )
-from .hub import DiscoveredDevice, async_discover
+from .hub import DiscoveredDevice, async_discover, product_name
 from .rf_filter import LEARN_FRAMES, LEARN_WINDOW, NEW, CommandFilter
 from .known_sensors import KnownSensor
 
@@ -122,7 +122,8 @@ class TellStickConfigFlow(ConfigFlow, domain=DOMAIN):
 
         options = [
             selector.SelectOptionDict(
-                value=d.host, label=f"{d.host} ({d.mac}, firmware {d.firmware})"
+                value=d.host,
+                label=f"{product_name(d.product)} {d.host} ({d.mac}, firmware {d.firmware})",
             )
             for d in self._found.values()
         ]
@@ -144,8 +145,8 @@ class TellStickConfigFlow(ConfigFlow, domain=DOMAIN):
         """A device with Telldus's MAC prefix got a DHCP lease.
 
         Already configured: just follow it to its new address (HA reloads the
-        entry). New: check it really is a TellStick Net (ZNet etc. share the
-        prefix) and offer to set it up.
+        entry). New: check it answers our discovery (other Telldus devices
+        share the prefix) and offer to set it up.
         """
         mac = discovery_info.macaddress.replace(":", "").lower()
         await self.async_set_unique_id(mac)
@@ -156,7 +157,9 @@ class TellStickConfigFlow(ConfigFlow, domain=DOMAIN):
         if device is None:
             return self.async_abort(reason="not_tellstick_net")
         self._discovered = device
-        self.context["title_placeholders"] = {"name": f"TellStick Net {device.host}"}
+        self.context["title_placeholders"] = {
+            "name": f"{product_name(device.product)} {device.host}"
+        }
         return await self.async_step_confirm()
 
     async def async_step_confirm(
@@ -200,7 +203,7 @@ class TellStickConfigFlow(ConfigFlow, domain=DOMAIN):
         # Same device, new IP (DHCP): update the entry instead of duplicating it
         self._abort_if_unique_id_configured(updates={CONF_HOST: device.host})
         return self.async_create_entry(
-            title=f"TellStick Net {device.mac[-6:].upper()}",
+            title=f"{product_name(device.product)} {device.mac[-6:].upper()}",
             data={CONF_HOST: device.host, CONF_MAC: device.mac},
             options={
                 CONF_SWITCHES: [],

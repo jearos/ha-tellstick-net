@@ -44,9 +44,15 @@ NEXA_ON = (
 
 
 class FakeDevice:
-    """Binds the device's two UDP ports on 127.0.0.1."""
+    """Binds the device's two UDP ports on 127.0.0.1.
 
-    def __init__(self):
+    ``reply`` is the discovery answer; ``znet`` also answers reglistener
+    with a zwaveinfo message, as tellstick-server does.
+    """
+
+    def __init__(self, reply=None, znet=False):
+        self.reply = reply or f"TellStickNet:{MAC.upper()}:SECRETCODE:X".encode()
+        self.znet = znet
         self.commands: list[tuple[bytes, tuple]] = []
         self.listener = None
         self.command_tx = None
@@ -61,13 +67,13 @@ class FakeDevice:
                 dev.commands.append((data, addr))
                 if data.startswith(b"B:reglistener"):
                     dev.listener = addr
+                    if dev.znet:
+                        dev.command_tx.sendto(ZWAVEINFO, addr)
 
         class Disc(asyncio.DatagramProtocol):
             def datagram_received(self, data, addr):
                 if data == b"D":
-                    dev.discovery_tx.sendto(
-                        f"TellStickNet:{MAC.upper()}:SECRETCODE:X".encode(), addr
-                    )
+                    dev.discovery_tx.sendto(dev.reply, addr)
 
         self.command_tx, _ = await loop.create_datagram_endpoint(
             Cmd, local_addr=("127.0.0.1", hub_mod.COMMAND_PORT)
@@ -100,6 +106,10 @@ HASTA = (
     b"7:RawDatah8:protocol5:hasta5:modelE:selflearningv24:datai1234ss"
 )
 X10 = b"7:RawDatah8:protocol3:x104:datai1234ss"
+# tellstick-server (ZNet Lite v2, Net v2): discovery reply with a uuid, and
+# the Z-Wave version notice it sends after every reglistener
+ZNET_REPLY = f"TellstickZnetLiteV2:{MAC.upper()}:SECRETCODE:1.3.2:0123-uuid".encode()
+ZWAVEINFO = b"9:zwaveinfoh7:version4:4.05s"
 # The firmware's Everflourish decoder firing on a Nexa signal (phantom)
 EVERFLOURISH = b"7:RawDatah8:protocolC:everflourish4:datai5D2C00ss"
 
@@ -118,6 +128,22 @@ class ParseTests(unittest.TestCase):
         d = hub_mod.parse_discovery_reply(b"TellStickNet:ACCA54000001:SECRET:17", "10.0.0.5")
         self.assertEqual(d, hub_mod.DiscoveredDevice("10.0.0.5", "TellStickNet", MAC, "17"))
         self.assertNotIn("SECRET", repr(d))
+
+    def test_discovery_reply_tellstick_server_devices(self):
+        d = hub_mod.parse_discovery_reply(ZNET_REPLY, "10.0.0.5")
+        self.assertEqual(
+            d, hub_mod.DiscoveredDevice("10.0.0.5", "TellstickZnetLiteV2", MAC, "1.3.2")
+        )
+        self.assertNotIn("SECRET", repr(d))
+        self.assertEqual(hub_mod.product_name(d.product), "TellStick ZNet Lite v2")
+        self.assertTrue(hub_mod.runs_tellstick_server(d.product))
+        v2 = hub_mod.parse_discovery_reply(
+            b"TellstickNetV2:ACCA54000001:SECRET:1.3.2:uuid", "10.0.0.6"
+        )
+        self.assertEqual(hub_mod.product_name(v2.product), "TellStick Net v2")
+        self.assertTrue(hub_mod.runs_tellstick_server(v2.product))
+        self.assertFalse(hub_mod.runs_tellstick_server("TellStickNet"))
+        self.assertEqual(hub_mod.product_name("TellStickNet"), "TellStick Net")
 
     def test_discovery_reply_rejects_garbage(self):
         self.assertIsNone(hub_mod.parse_discovery_reply(b"hello", "x"))
@@ -278,6 +304,57 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         # Re-registers right away after coming back
         await wait_for(lambda: self.device.listener is not None, timeout=1)
         self.assertGreaterEqual(before, 1)
+
+
+class TellstickServerTests(unittest.IsolatedAsyncioTestCase):
+    """ZNet Lite v2 / Net v2: same ports, slightly different dialect."""
+
+    async def asyncSetUp(self):
+        self.device = FakeDevice(reply=ZNET_REPLY, znet=True)
+        await self.device.start()
+        self.packets = []
+        self.hub = hub_mod.TellStickHub(
+            "127.0.0.1", self.packets.append, ping_interval=0.1, register_interval=0.3
+        )
+        await self.hub.async_start()
+        await wait_for(lambda: self.hub.product is not None)
+
+    async def asyncTearDown(self):
+        await self.hub.async_stop()
+        self.device.stop()
+
+    async def test_product_and_firmware(self):
+        self.assertEqual(self.hub.product, "TellstickZnetLiteV2")
+        self.assertEqual(self.hub.firmware, "1.3.2")
+
+    async def test_zwaveinfo_ignored_quietly(self):
+        def registrations():
+            return sum(c.startswith(b"B:reglistener") for c, _ in self.device.commands)
+
+        with self.assertNoLogs("tellstick_local", level="INFO"):
+            # A new registration, and so a new zwaveinfo, inside the window
+            before = registrations()
+            await wait_for(lambda: registrations() > before, timeout=3)
+            await asyncio.sleep(0.1)
+        self.assertEqual(self.packets, [])
+
+    async def test_remote_command_decoded(self):
+        await wait_for(lambda: self.device.listener is not None)
+        self.device.emit(NEXA_ON)
+        await wait_for(lambda: self.packets)
+        self.assertEqual(self.packets[0]["house"], 53103098)
+
+    async def test_dim_falls_back_to_native_on_off(self):
+        # No raw "S" strings: tellstick-server's send handler can't take them
+        await wait_for(lambda: self.device.listener is not None)
+        self.hub.dim(53103098, 2, 128)
+        self.hub.dim(53103098, 2, 0)
+        await wait_for(lambda: sum(c.startswith(b"4:send") for c, _ in self.device.commands) == 2)
+        on, off = [c for c, _ in self.device.commands if c.startswith(b"4:send")]
+        for frame in (on, off):
+            self.assertTrue(frame.startswith(b"4:sendh8:protocol7:arctech5:modelC:selflearning"), frame)
+        self.assertIn(b"6:methodi1s", on)
+        self.assertIn(b"6:methodi2s", off)
 
 
 class FirmwareTests(unittest.IsolatedAsyncioTestCase):
