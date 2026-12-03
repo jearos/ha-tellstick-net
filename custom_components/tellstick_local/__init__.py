@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,7 +39,7 @@ from .const import (
     selflearning_prefix,
     selflearning_unique_id,
 )
-from .hub import TellStickHub
+from .hub import TellStickHub, product_name, runs_tellstick_server
 from .known_sensors import KnownSensors
 
 PLATFORMS = [
@@ -53,11 +54,17 @@ PLATFORMS = [
 _LAST_SEEN_SAVE_DELAY = 900
 
 
+def _device_info_keys() -> set[str]:
+    # DeviceInfo became a dataclass in newer HA (its TypedDict key sets are
+    # deprecated there, gone in 2027.12); older HA has a TypedDict.
+    if dataclasses.is_dataclass(dr.DeviceInfo):
+        return {field.name for field in dataclasses.fields(dr.DeviceInfo)}
+    return set(dr.DeviceInfo.__required_keys__ | dr.DeviceInfo.__optional_keys__)
+
+
 # HA 2026.8 replaced DeviceInfo's via_device (identifier tuple) with
 # via_device_id (registry id); the old key stops working in 2027.8.
-_HAS_VIA_DEVICE_ID = "via_device_id" in (
-    dr.DeviceInfo.__required_keys__ | dr.DeviceInfo.__optional_keys__
-)
+_HAS_VIA_DEVICE_ID = "via_device_id" in _device_info_keys()
 
 
 @dataclass
@@ -131,9 +138,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: TellStickConfigEntry) ->
     def on_firmware(firmware: str) -> None:
         device_registry = dr.async_get(hass)
         device = device_registry.async_get(hub_device.id)
-        if device is not None and device.sw_version != firmware:
-            device_registry.async_update_device(device.id, sw_version=firmware)
-        async_check_firmware(hass, entry, firmware)
+        model = product_name(hub.product)
+        if device is not None and (device.sw_version, device.model) != (firmware, model):
+            device_registry.async_update_device(
+                device.id, sw_version=firmware, model=model
+            )
+        if runs_tellstick_server(hub.product):
+            # Versioned differently, and has local access in every release
+            ir.async_delete_issue(
+                hass, DOMAIN, ISSUE_OLD_FIRMWARE.format(entry_id=entry.entry_id)
+            )
+        else:
+            async_check_firmware(hass, entry, firmware)
 
     store: Store[dict[str, Any]] = Store(
         hass, STORAGE_VERSION, STORAGE_KEY.format(entry_id=entry.entry_id)

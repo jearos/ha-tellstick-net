@@ -85,7 +85,24 @@ Oregon Scientific models decoded (only 0x1A2D tested on hardware):
   - Firewalls must allow UDP 30303 and 42314 to the device and its replies
     back.
 
-The TellStick ZNet Lite has an official local API and isn't supported here.
+### TellStick ZNet Lite v2 and TellStick Net v2 (experimental)
+
+These newer devices run Telldus' own software, which answers the same two
+UDP ports. They should work for **433 MHz only**, with these differences:
+
+- **Tested on a ZNet Lite v2** (firmware 1.3.2, 2026-12-03): discovery
+  (including DHCP discovery), Oregon sensors, Nexa remote presses, *Add
+  device by pressing a remote*, and switching a Nexa receiver on and off.
+  Dimmers and the Net v2 are untested; reports are very welcome as issues.
+- **No Z-Wave**: the ZNet's Z-Wave devices aren't reachable this way. For
+  those, use Home Assistant's built-in *Telldus Live* integration with the
+  ZNet's local API.
+- **Dimmers: off, full or their own last level**: these devices drop the
+  dim level, so absolute brightness only works with a TellStick Net.
+  Brightness 100 % goes out as a dim to full (which dimmers paired from a
+  TellStick Duo need); any other brightness, or a plain "on", returns the
+  dimmer to its own last level, whatever Home Assistant shows.
+- No firmware update is needed; every release has the local interface.
 
 ## Installation
 
@@ -175,8 +192,28 @@ The version a device runs is shown on its device page in Home Assistant.
 ### Updating the firmware
 
 Only needed if your device runs firmware older than 17. The integration
-doesn't update firmware itself (yet) and doesn't ship Telldus' firmware.
-Updating is done from a computer over **TFTP**, following
+doesn't ship Telldus' firmware: download `tellstick_net_fw17.hex` from
+Telldus (step 2 below) first.
+
+#### From Home Assistant (experimental)
+
+If the device already runs firmware 17 (e.g. to reflash it, or to install a
+patched build): *Configure → Update firmware*, upload the `.hex` file and
+confirm. Before anything is sent the file is checked: every record's
+checksum, and that it never writes the bootloader area (which is what keeps
+a failed update recoverable). Known Telldus images are named; firmware
+without the local interface (2-4, betas 12/16) is refused, since Home
+Assistant would lose the device; any other file gets a warning. Home
+Assistant then uploads it over TFTP and waits for the device to come back.
+A device on firmware older than 17 isn't set up in Home Assistant yet, so
+update that one from a computer.
+
+Tested on a TellStick Net (2026-12-03): firmware 17 reflashed in about
+30 seconds (upload 14 s, restart 14 s).
+
+#### From a computer
+
+Updating is done over **TFTP**, following
 [Telldus' own guide](https://developer.telldus.com/wiki/Firmware_linux). The
 TellStick Net has a TFTP bootloader: the running firmware restarts into it
 when a TFTP upload arrives, so you don't need to unplug anything.
@@ -247,6 +284,8 @@ missed command would be dangerous.
 
 ## Limitations
 
+- ZNet Lite v2 / Net v2: 433 MHz only, no dim levels, untested
+  (see [above](#tellstick-znet-lite-v2-and-tellstick-net-v2-experimental)).
 - Switches and dimmers: only Arctech self-learning for now (no
   code-wheel/old Nexa, no other protocols). Dimmers are untested.
 - Nexa frames have no checksum, and the TellStick often decodes a press's

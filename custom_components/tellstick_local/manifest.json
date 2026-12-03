@@ -10,6 +10,9 @@
     "@jearos"
   ],
   "config_flow": true,
+  "dependencies": [
+    "file_upload"
+  ],
   "dhcp": [
     {
       "macaddress": "ACCA54*"
@@ -20,5 +23,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/jearos/ha-tellstick-net/issues",
   "requirements": [],
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

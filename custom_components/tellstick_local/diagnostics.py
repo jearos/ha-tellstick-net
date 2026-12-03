@@ -34,6 +34,7 @@ async def async_get_config_entry_diagnostics(
             "options": async_redact_data(dict(entry.options), TO_REDACT),
         },
         "device": {
+            "product": hub.product,
             "firmware": hub.firmware,
             "available": hub.available,
             "seconds_since_seen": None if since_seen is None else round(since_seen),
