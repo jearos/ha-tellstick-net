@@ -58,7 +58,9 @@ from .firmware import (
     CheckedImage,
     InvalidImage,
     TftpError,
+    can_disable_cloud,
     check_image,
+    disable_cloud,
     tftp_put,
 )
 from .hub import DiscoveredDevice, async_discover, product_name, runs_tellstick_server
@@ -69,6 +71,7 @@ MANUAL = "manual"
 # How long "Add switch by pressing a remote" listens for a button press
 LEARN_TIMEOUT = 60
 CONF_FIRMWARE_FILE = "firmware_file"
+CONF_DISABLE_CLOUD = "disable_cloud"
 # After the upload: the device programs its flash and restarts
 FLASH_RESTART_TIMEOUT = 180
 FIRMWARE_RECOVERY_URL = (
@@ -594,11 +597,20 @@ class TellStickOptionsFlow(OptionsFlow):
         image = self._firmware
         assert image is not None
         if user_input is not None:
+            if user_input.get(CONF_DISABLE_CLOUD):
+                # Patched in memory from the official image the user
+                # uploaded; checked again and against the known result
+                self._firmware = await self.hass.async_add_executor_job(disable_cloud, image)
             return await self.async_step_firmware_flash()
         hub = self.config_entry.runtime_data.hub
+        schema = (
+            {vol.Optional(CONF_DISABLE_CLOUD, default=False): bool}
+            if can_disable_cloud(image)
+            else {}
+        )
         return self.async_show_form(
             step_id="firmware_confirm",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(schema),
             description_placeholders={
                 "name": image.known.name if image.known else "Unknown file",
                 "warning": "" if image.known else (

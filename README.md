@@ -211,6 +211,20 @@ update that one from a computer.
 Tested on a TellStick Net (2026-12-03): firmware 17 reflashed in about
 30 seconds (upload 14 s, restart 14 s).
 
+**Without Telldus Live**, stock firmware 17 restarts the TellStick every
+minute or two: its cloud client resets the device after every failed
+connection (seen on hardware: 12 restarts in 20 minutes with internet
+blocked), and remote presses and sensor readings are lost each time. When
+you upload the official `tellstick_net_fw17.hex`, the confirm step offers
+**Disable the cloud client**: the file is patched in memory before flashing
+(4 bytes: the main loop's call to the cloud client becomes two NOPs), and
+the result is checked against the known patched image. Local control,
+discovery and radio work as before; Telldus Live stops working with that
+device. Flash the unmodified file to undo. No Telldus code is included in
+this integration, and the patched file is never stored. Tested on hardware
+(2026-12-03, internet blocked): stock firmware 17 restarted 12 times in 20
+minutes, the patched firmware not once.
+
 #### From a computer
 
 Updating is done over **TFTP**, following

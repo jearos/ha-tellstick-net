@@ -11,6 +11,7 @@ import struct
 import sys
 import types
 import unittest
+import urllib.request
 from pathlib import Path
 
 PKG_DIR = Path(__file__).resolve().parent.parent / "custom_components" / "tellstick_local"
@@ -121,6 +122,65 @@ class CheckImageTests(unittest.TestCase):
     def test_known_images_without_local_interface(self):
         names = [k.name for k in fw.KNOWN_IMAGES.values() if not k.has_local_interface]
         self.assertEqual(len(names), 5)  # fw 2, 3, 4, beta 12, beta 16
+
+
+CALL_CLOUD = bytes([0x19, 0xEC, 0xB6, 0xF0])
+# Telldus' fw17: a local copy, else fetched from Telldus at test time.
+# Never committed or stored by the tests.
+FW17 = Path.home() / "repos/tellstick-net/reference/telldus-firmware/tellstick_net_fw17.hex"
+FW17_URL = "http://download.telldus.com/TellStick/Software/firmware/tellstick_net_fw17.hex"
+
+
+def official_fw17() -> bytes | None:
+    if FW17.exists():
+        return FW17.read_bytes()
+    try:
+        with urllib.request.urlopen(FW17_URL, timeout=30) as response:
+            return response.read(fw.MAX_FILE_SIZE + 1)
+    except OSError:
+        return None
+
+
+class DisableCloudTests(unittest.TestCase):
+    def test_patch_rewrites_one_record(self):
+        data = image((0x0, b"\xef\x14"), (0x3C80, bytes(6) + CALL_CLOUD + bytes(6)))
+        patched = fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        changed = [
+            (a, b) for a, b in zip(data.splitlines(), patched.splitlines()) if a != b
+        ]
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(fw.check_image(patched).size, fw.check_image(data).size)
+        self.assertNotIn(CALL_CLOUD.hex().upper().encode(), patched)
+
+    def test_patch_across_records(self):
+        data = image((0x0, b"\xef\x14"), (0x3C78, bytes(14) + CALL_CLOUD + bytes(14)))
+        patched = fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        fw.check_image(patched)  # checksums still right
+        self.assertEqual(sum(a != b for a, b in zip(data.splitlines(), patched.splitlines())), 2)
+
+    def test_patch_refuses_unexpected_bytes(self):
+        data = image((0x0, b"\xef\x14"), (0x3C80, bytes(16)))
+        with self.assertRaisesRegex(fw.InvalidImage, "0x03C86"):
+            fw.patch_image(data, 0x3C86, CALL_CLOUD, bytes(4))
+        with self.assertRaisesRegex(fw.InvalidImage, "not in the file"):
+            fw.patch_image(GOOD, 0x3C86, CALL_CLOUD, bytes(4))
+
+    def test_only_official_fw17(self):
+        checked = fw.check_image(GOOD)
+        self.assertFalse(fw.can_disable_cloud(checked))
+        with self.assertRaises(fw.InvalidImage):
+            fw.disable_cloud(checked)
+
+    def test_real_fw17_gives_known_patched_image(self):
+        data = official_fw17()
+        if data is None:
+            self.skipTest("Telldus' fw17 not available (offline?)")
+        stock = fw.check_image(data)
+        self.assertEqual(stock.sha256, fw.FW17_SHA256)
+        self.assertTrue(fw.can_disable_cloud(stock))
+        patched = fw.disable_cloud(stock)
+        self.assertEqual(patched.sha256, fw.FW17_NOCLOUD_SHA256)
+        self.assertTrue(patched.known.has_local_interface)
 
 
 class FakeBootloader:

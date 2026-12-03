@@ -36,16 +36,17 @@ class KnownImage:
     has_local_interface: bool
 
 
+FW17_SHA256 = "137933246e425f526765b2c75c6b9359078baa836f3002b97e8367747a470684"
+FW17_NOCLOUD_SHA256 = "69f0d2ae86e93d4ad829301926d47986a39c6ce433ebd6b10680a39cc30a7a9b"
+
 # SHA-256 of Telldus' published images (download.telldus.com, fetched
 # 2026-11-09), and of fw17 patched by patch-fw17-nocloud.py.
 KNOWN_IMAGES: dict[str, KnownImage] = {
-    "137933246e425f526765b2c75c6b9359078baa836f3002b97e8367747a470684": KnownImage(
-        "TellStick Net firmware 17 (official)", True
-    ),
+    FW17_SHA256: KnownImage("TellStick Net firmware 17 (official)", True),
     "3517bb37f1f82262a493b9b535e7279c93b5b47c744e2b5c296f37f02d3fb3b8": KnownImage(
         "TellStick Net beta 18 (official, never released as stable)", True
     ),
-    "69f0d2ae86e93d4ad829301926d47986a39c6ce433ebd6b10680a39cc30a7a9b": KnownImage(
+    FW17_NOCLOUD_SHA256: KnownImage(
         "TellStick Net firmware 17, cloud client disabled (patched)", True
     ),
     "4569c4e330f2231fd22a2170d01f34b414f8ce27a27a7b1a1e65d1447679ae4a": KnownImage(
@@ -147,6 +148,71 @@ def check_image(data: bytes) -> CheckedImage:
 
     sha256 = hashlib.sha256(data).hexdigest()
     return CheckedImage(data, sha256, KNOWN_IMAGES.get(sha256), size)
+
+
+# Stock fw17 runs a Telldus Live cloud client from its main loop and resets
+# the device 10-137 s after any cloud failure, so without Telldus Live it
+# reboots every minute or two (seen on hardware: 12 restarts in 20 minutes)
+# and drops RF events meanwhile. This replaces the main loop's call to the
+# cloud client (CALL 0x16C32, words 0xEC19 0xF0B6, little-endian) with two
+# NOPs. Only addresses and bytes, no Telldus code; the user supplies the
+# image. Same patch as patch-fw17-nocloud.py in the firmware repository.
+_NOCLOUD_PATCH = (0x3C86, bytes([0x19, 0xEC, 0xB6, 0xF0]), bytes(4))
+
+
+def can_disable_cloud(image: CheckedImage) -> bool:
+    return image.sha256 == FW17_SHA256
+
+
+def disable_cloud(image: CheckedImage) -> CheckedImage:
+    """Telldus' fw17 with its cloud client disabled.
+
+    Only for the exact official fw17, and the result must be the known
+    patched image byte for byte. Raises InvalidImage otherwise.
+    """
+    if not can_disable_cloud(image):
+        raise InvalidImage("the cloud client can only be disabled in the official firmware 17")
+    patched = check_image(patch_image(image.data, *_NOCLOUD_PATCH))
+    if patched.sha256 != FW17_NOCLOUD_SHA256:
+        raise InvalidImage("patching gave an unexpected result")
+    return patched
+
+
+def patch_image(data: bytes, address: int, expected: bytes, replacement: bytes) -> bytes:
+    """Replace ``expected`` at program ``address`` in an Intel HEX file,
+    rewriting only the data records involved (and their checksums).
+    Raises InvalidImage if the bytes there aren't ``expected``."""
+    wanted = {address + i: (expected[i], replacement[i]) for i in range(len(expected))}
+    lines = data.decode("ascii").splitlines(keepends=True)
+    base = 0
+    out = []
+    for line in lines:
+        text = line.rstrip("\r\n")
+        if not text.startswith(":"):
+            out.append(line)
+            continue
+        record = bytearray(bytes.fromhex(text[1:]))
+        count, kind = record[0], record[3]
+        offset = (record[1] << 8) | record[2]
+        if kind == 0x04:
+            base = struct.unpack(">H", record[4:6])[0] << 16
+        if kind == 0x00:
+            hit = False
+            for i in range(count):
+                a = base + offset + i
+                if a in wanted:
+                    old, new = wanted.pop(a)
+                    if record[4 + i] != old:
+                        raise InvalidImage(f"unexpected byte at 0x{a:05X}")
+                    record[4 + i] = new
+                    hit = True
+            if hit:
+                record[-1] = -sum(record[:-1]) & 0xFF
+                line = ":" + record.hex().upper() + line[len(text) :]
+        out.append(line)
+    if wanted:
+        raise InvalidImage("patch address not in the file")
+    return "".join(out).encode("ascii")
 
 
 class TftpError(Exception):
